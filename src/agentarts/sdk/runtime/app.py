@@ -61,6 +61,8 @@ if TYPE_CHECKING:
     from starlette.requests import Request
     from starlette.types import Lifespan
 
+    from agentarts.sdk.a2a import A2aAdapter
+
 log = logging.getLogger(__name__)
 
 
@@ -111,6 +113,8 @@ class AgentArtsRuntimeApp(Starlette):
         )
         self.protocol = protocol
         self.logger = logging.getLogger("agentarts.runtime.app")
+        self._a2a_adapter: A2aAdapter | None = None
+        self._a2a_routes: list[Route] = []
 
         routes = [
             Route("/invocations", self._handle_invocation, methods=["POST"]),
@@ -118,6 +122,37 @@ class AgentArtsRuntimeApp(Starlette):
             WebSocketRoute("/ws", self._handle_websocket),
         ]
         super().__init__(debug=debug, lifespan=lifespan, middleware=middleware, routes=routes)
+
+    # ------------------------------------------------------------------
+    # A2A adapter registration
+    # ------------------------------------------------------------------
+
+    @property
+    def a2a_adapter(self) -> A2aAdapter | None:
+        """Return the configured A2A adapter, if any."""
+        return self._a2a_adapter
+
+    def set_a2a_adapter(self, adapter: A2aAdapter | None) -> None:
+        """
+        Register an A2A adapter and mount its discovery and JSON-RPC routes.
+
+        Mirrors Java ``AgentArtsRuntimeApp.setA2aAdapter``. Mounting exposes
+        ``GET /.well-known/agent-card.json`` and ``POST /a2a`` (or the adapter's
+        configured paths) alongside ``/invocations``, ``/ping`` and ``/ws``.
+        Calling again replaces the previously mounted A2A routes; passing ``None``
+        removes them.
+
+        Args:
+            adapter: A configured :class:`~agentarts.sdk.a2a.A2aAdapter`, or ``None``.
+        """
+        for route in self._a2a_routes:
+            if route in self.router.routes:
+                self.router.routes.remove(route)
+        self._a2a_routes = []
+        self._a2a_adapter = adapter
+        if adapter is not None:
+            adapter.mount(self)
+            self._a2a_routes = list(adapter.routes)
 
     # ------------------------------------------------------------------
     # Decorators
